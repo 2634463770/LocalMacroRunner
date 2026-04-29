@@ -75,9 +75,13 @@ if (-not $remoteExists) {
 }
 
 $releaseExists = $false
-& $Gh release view $Tag --repo $FullName *> $null
-if ($LASTEXITCODE -eq 0) {
-  $releaseExists = $true
+try {
+  & $Gh release view $Tag --repo $FullName *> $null
+  if ($LASTEXITCODE -eq 0) {
+    $releaseExists = $true
+  }
+} catch {
+  $releaseExists = $false
 }
 
 if ($releaseExists) {
