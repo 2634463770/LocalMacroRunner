@@ -61,7 +61,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $FullName = "$Owner/$Repo"
-$remoteExists = git remote get-url origin 2>$null
+$remoteExists = (git remote) -contains "origin"
 if (-not $remoteExists) {
   if ($Visibility -eq "private") {
     & $Gh repo create $FullName --source "$Root" --remote origin --push --private
