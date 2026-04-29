@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "description": "Authorized local desktop macro example. Review coordinates before playback.",
+  "settings": {
+    "interval_seconds": 0.5,
+    "jitter_seconds": 0.15,
+    "repeat_count": 1,
+    "countdown_seconds": 3,
+    "safe_stop_key": "esc"
+  },
+  "actions": [
+    {
+      "type": "click",
+      "x": 100,
+      "y": 100,
+      "button": "left"
+    },
+    {
+      "type": "write",
+      "choices": [
+        "本地测试A",
+        "本地测试B"
+      ]
+    },
+    {
+      "type": "press",
+      "key": "enter"
+    },
+    {
+      "type": "wait",
+      "seconds": 1
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# Runtime/build output
+build/
+__pycache__/
+*.pyc
+*.pyo
+*.spec
+
+# Local generated governance/output folders
+.vibeskills/
+outputs/
+Vibe-Skills/
+
+# Dependency folders
+node_modules/
+
+# Generated downloadable binary is uploaded as a GitHub Release asset.
+# Keep it out of git history unless you intentionally decide otherwise.
+dist/*.exe
+
+# Unrelated workspace artifacts
+*.pptx
+package.json
+package-lock.json
+index.html
+
