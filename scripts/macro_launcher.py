@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
-from tkinter import END, HORIZONTAL, IntVar, StringVar, Tk, filedialog, messagebox, simpledialog, ttk
+from tkinter import END, IntVar, StringVar, Tk, filedialog, messagebox, simpledialog, ttk
 
 import macro_runner
 
@@ -180,6 +180,40 @@ class LiveRecorder:
         return list(self.actions)
 
 
+class KeyCapture:
+    def __init__(self, on_key, on_error) -> None:
+        self.on_key = on_key
+        self.on_error = on_error
+        self.listener = None
+        self.running = False
+
+    def start(self) -> None:
+        if self.running:
+            return
+        try:
+            from pynput import keyboard  # type: ignore
+        except ImportError as exc:
+            self.on_error("录入按键需要 pynput，请重新运行打包脚本或安装依赖。")
+            return
+
+        self.running = True
+
+        def on_press(key):
+            name = macro_runner.key_to_name(key)
+            self.running = False
+            self.on_key(name)
+            return False
+
+        self.listener = keyboard.Listener(on_press=on_press)
+        self.listener.daemon = True
+        self.listener.start()
+
+    def stop(self) -> None:
+        self.running = False
+        if self.listener is not None:
+            self.listener.stop()
+
+
 class MacroLauncher:
     def __init__(self, root: Tk) -> None:
         self.root = root
@@ -197,6 +231,7 @@ class MacroLauncher:
         self.queue: queue.Queue[str] = queue.Queue()
         self.worker: threading.Thread | None = None
         self.recorder = LiveRecorder(self.enqueue, self.is_point_inside_launcher)
+        self.key_capture = KeyCapture(self.on_key_captured, self.on_key_capture_error)
 
         self.build_ui()
         self.load_macro_into_ui()
@@ -267,13 +302,10 @@ class MacroLauncher:
         add_box.grid(row=0, column=0, sticky="ew")
         for index in range(2):
             add_box.columnconfigure(index, weight=1)
-        ttk.Button(add_box, text="左键点击当前位置", command=lambda: self.add_click_at_cursor("left")).grid(row=0, column=0, columnspan=2, padx=6, pady=(8, 4), sticky="ew")
-        ttk.Button(add_box, text="右键点击当前位置", command=lambda: self.add_click_at_cursor("right")).grid(row=1, column=0, columnspan=2, padx=6, pady=4, sticky="ew")
-        ttk.Button(add_box, text="中键点击当前位置", command=lambda: self.add_click_at_cursor("middle")).grid(row=2, column=0, columnspan=2, padx=6, pady=4, sticky="ew")
-        ttk.Button(add_box, text="按键", command=self.add_key).grid(row=3, column=0, padx=6, pady=4, sticky="ew")
-        ttk.Button(add_box, text="组合键", command=self.add_hotkey).grid(row=3, column=1, padx=6, pady=4, sticky="ew")
-        ttk.Button(add_box, text="输入文本", command=self.add_text).grid(row=4, column=0, padx=6, pady=4, sticky="ew")
-        ttk.Button(add_box, text="等待", command=self.add_wait).grid(row=4, column=1, padx=6, pady=4, sticky="ew")
+        ttk.Button(add_box, text="按键", command=self.add_key).grid(row=0, column=0, columnspan=2, padx=6, pady=(8, 4), sticky="ew")
+        ttk.Button(add_box, text="组合键", command=self.add_hotkey).grid(row=1, column=0, columnspan=2, padx=6, pady=4, sticky="ew")
+        ttk.Button(add_box, text="输入文本", command=self.add_text).grid(row=2, column=0, padx=6, pady=4, sticky="ew")
+        ttk.Button(add_box, text="等待", command=self.add_wait).grid(row=2, column=1, padx=6, pady=4, sticky="ew")
 
         settings = ttk.LabelFrame(side, text="高级设置")
         settings.grid(row=1, column=0, sticky="ew", pady=(12, 0))
@@ -475,19 +507,18 @@ class MacroLauncher:
             return
         self.write_log(f"录制完成：{len(actions)} 个动作")
 
-    def add_click_at_cursor(self, button: str) -> None:
-        try:
-            import pyautogui  # type: ignore
-        except ImportError as exc:
-            messagebox.showerror(APP_TITLE, f"需要 pyautogui：{exc}")
-            return
-        x, y = pyautogui.position()
-        self.append_action({"type": "click", "x": int(x), "y": int(y), "button": button})
-
     def add_key(self) -> None:
-        value = simpledialog.askstring(APP_TITLE, "输入按键名，例如 enter、tab、space、a：", parent=self.root)
-        if value:
-            self.append_action({"type": "press", "key": value.strip()})
+        if self.key_capture.running:
+            self.write_log("正在等待按键")
+            return
+        self.write_log("请直接按下要录入的键")
+        self.key_capture.start()
+
+    def on_key_captured(self, key: str) -> None:
+        self.root.after(0, lambda: self.append_action({"type": "press", "key": key}))
+
+    def on_key_capture_error(self, message: str) -> None:
+        self.root.after(0, lambda: messagebox.showerror(APP_TITLE, message))
 
     def add_hotkey(self) -> None:
         value = simpledialog.askstring(APP_TITLE, "输入组合键，用 + 分隔，例如 ctrl+s：", parent=self.root)
@@ -606,6 +637,7 @@ class MacroLauncher:
 
     def on_close(self) -> None:
         self.recorder.stop()
+        self.key_capture.stop()
         self.root.destroy()
 
 
