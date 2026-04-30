@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
-from tkinter import END, IntVar, StringVar, Tk, filedialog, messagebox, simpledialog, ttk
+from tkinter import IntVar, StringVar, Tk, Toplevel, filedialog, messagebox, simpledialog, ttk
 
 import macro_runner
 
@@ -181,30 +181,59 @@ class LiveRecorder:
 
 
 class KeyCapture:
-    def __init__(self, on_key, on_error) -> None:
+    def __init__(self, on_key, on_hotkey, on_error) -> None:
         self.on_key = on_key
+        self.on_hotkey = on_hotkey
         self.on_error = on_error
         self.listener = None
         self.running = False
+        self.mode = "key"
+        self.pressed: set[str] = set()
+        self.ordered: list[str] = []
 
-    def start(self) -> None:
+    def start_key(self) -> None:
+        self.start("key")
+
+    def start_hotkey(self) -> None:
+        self.start("hotkey")
+
+    def start(self, mode: str) -> None:
         if self.running:
             return
         try:
             from pynput import keyboard  # type: ignore
         except ImportError as exc:
-            self.on_error("录入按键需要 pynput，请重新运行打包脚本或安装依赖。")
+            self.on_error("录入按键或组合键需要 pynput，请重新运行打包脚本或安装依赖。")
             return
 
         self.running = True
+        self.mode = mode
+        self.pressed = set()
+        self.ordered = []
 
         def on_press(key):
             name = macro_runner.key_to_name(key)
-            self.running = False
-            self.on_key(name)
-            return False
+            if self.mode == "key":
+                self.running = False
+                self.on_key(name)
+                return False
+            if name not in self.pressed and name not in self.ordered:
+                self.ordered.append(name)
+            self.pressed.add(name)
+            return None
 
-        self.listener = keyboard.Listener(on_press=on_press)
+        def on_release(key):
+            if self.mode != "hotkey":
+                return None
+            name = macro_runner.key_to_name(key)
+            self.pressed.discard(name)
+            if self.ordered and not self.pressed:
+                self.running = False
+                self.on_hotkey(list(self.ordered))
+                return False
+            return None
+
+        self.listener = keyboard.Listener(on_press=on_press, on_release=on_release)
         self.listener.daemon = True
         self.listener.start()
 
@@ -212,6 +241,56 @@ class KeyCapture:
         self.running = False
         if self.listener is not None:
             self.listener.stop()
+
+
+class RecordingStopWindow:
+    def __init__(self, root: Tk, on_stop) -> None:
+        self.window = Toplevel(root)
+        self.window.title("录制中")
+        self.window.geometry("178x76+0+0")
+        self.window.resizable(False, False)
+        self.window.attributes("-topmost", True)
+        self.window.protocol("WM_DELETE_WINDOW", on_stop)
+        self.drag_x = 0
+        self.drag_y = 0
+
+        frame = ttk.Frame(self.window, padding=8, style="Floating.TFrame")
+        frame.pack(fill="both", expand=True)
+        label = ttk.Label(frame, text="正在录制", anchor="center", style="Floating.TLabel")
+        label.pack(fill="x", pady=(0, 6))
+        ttk.Button(frame, text="停止录制", command=on_stop, style="Record.TButton").pack(fill="x")
+
+        for widget in (self.window, frame, label):
+            widget.bind("<ButtonPress-1>", self.begin_drag)
+            widget.bind("<B1-Motion>", self.drag)
+
+    def begin_drag(self, event) -> None:
+        self.drag_x = event.x_root - self.window.winfo_x()
+        self.drag_y = event.y_root - self.window.winfo_y()
+
+    def drag(self, event) -> None:
+        x = max(0, event.x_root - self.drag_x)
+        y = max(0, event.y_root - self.drag_y)
+        self.window.geometry(f"+{x}+{y}")
+
+    def contains(self, x: int, y: int) -> bool:
+        if not self.exists():
+            return False
+        left = self.window.winfo_rootx()
+        top = self.window.winfo_rooty()
+        right = left + self.window.winfo_width()
+        bottom = top + self.window.winfo_height()
+        return left <= x <= right and top <= y <= bottom
+
+    def exists(self) -> bool:
+        try:
+            return bool(self.window.winfo_exists())
+        except Exception:
+            return False
+
+    def close(self) -> None:
+        if self.exists():
+            self.window.destroy()
 
 
 class MacroLauncher:
@@ -231,7 +310,8 @@ class MacroLauncher:
         self.queue: queue.Queue[str] = queue.Queue()
         self.worker: threading.Thread | None = None
         self.recorder = LiveRecorder(self.enqueue, self.is_point_inside_launcher)
-        self.key_capture = KeyCapture(self.on_key_captured, self.on_key_capture_error)
+        self.key_capture = KeyCapture(self.on_key_captured, self.on_hotkey_captured, self.on_key_capture_error)
+        self.stop_window: RecordingStopWindow | None = None
 
         self.build_ui()
         self.load_macro_into_ui()
@@ -257,8 +337,8 @@ class MacroLauncher:
         for index in range(6):
             toolbar.columnconfigure(index, weight=1)
         ttk.Button(toolbar, text="新建宏", style="Main.TButton", command=self.new_macro).grid(row=0, column=0, padx=4, sticky="ew")
-        ttk.Button(toolbar, text="开始录制", style="Record.TButton", command=self.start_recording).grid(row=0, column=1, padx=4, sticky="ew")
-        ttk.Button(toolbar, text="停止录制", style="Main.TButton", command=self.stop_recording).grid(row=0, column=2, padx=4, sticky="ew")
+        ttk.Button(toolbar, text="加载文件", style="Main.TButton", command=self.choose_macro).grid(row=0, column=1, padx=4, sticky="ew")
+        ttk.Button(toolbar, text="开始录制", style="Record.TButton", command=self.start_recording).grid(row=0, column=2, padx=4, sticky="ew")
         ttk.Button(toolbar, text="播放", style="Play.TButton", command=lambda: self.play(dry_run=False)).grid(row=0, column=3, padx=4, sticky="ew")
         ttk.Button(toolbar, text="预演", style="Main.TButton", command=lambda: self.play(dry_run=True)).grid(row=0, column=4, padx=4, sticky="ew")
         ttk.Button(toolbar, text="保存", style="Main.TButton", command=self.save_settings).grid(row=0, column=5, padx=4, sticky="ew")
@@ -286,13 +366,12 @@ class MacroLauncher:
 
         list_buttons = ttk.Frame(list_frame)
         list_buttons.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        for index in range(5):
+        for index in range(4):
             list_buttons.columnconfigure(index, weight=1)
         ttk.Button(list_buttons, text="上移", command=lambda: self.move_selected(-1)).grid(row=0, column=0, padx=3, sticky="ew")
         ttk.Button(list_buttons, text="下移", command=lambda: self.move_selected(1)).grid(row=0, column=1, padx=3, sticky="ew")
         ttk.Button(list_buttons, text="删除", command=self.delete_selected).grid(row=0, column=2, padx=3, sticky="ew")
         ttk.Button(list_buttons, text="清空", command=self.clear_actions).grid(row=0, column=3, padx=3, sticky="ew")
-        ttk.Button(list_buttons, text="打开文件", command=self.open_macro_file).grid(row=0, column=4, padx=3, sticky="ew")
 
         side = ttk.Frame(body)
         side.grid(row=0, column=1, sticky="nsew")
@@ -320,10 +399,12 @@ class MacroLauncher:
         file_box.grid(row=2, column=0, sticky="ew", pady=(12, 0))
         file_box.columnconfigure(0, weight=1)
         ttk.Entry(file_box, textvariable=self.macro_path).grid(row=0, column=0, columnspan=2, padx=6, pady=(8, 4), sticky="ew")
-        ttk.Button(file_box, text="选择", command=self.choose_macro).grid(row=1, column=0, padx=6, pady=4, sticky="ew")
-        ttk.Button(file_box, text="另存为", command=self.save_as).grid(row=1, column=1, padx=6, pady=4, sticky="ew")
-        ttk.Button(file_box, text="校验", command=self.validate_macro).grid(row=2, column=0, padx=6, pady=(4, 8), sticky="ew")
-        ttk.Button(file_box, text="说明", command=self.open_docs).grid(row=2, column=1, padx=6, pady=(4, 8), sticky="ew")
+        ttk.Button(file_box, text="加载文件", command=self.choose_macro).grid(row=1, column=0, padx=6, pady=4, sticky="ew")
+        ttk.Button(file_box, text="保存文件", command=self.save_settings).grid(row=1, column=1, padx=6, pady=4, sticky="ew")
+        ttk.Button(file_box, text="另存为", command=self.save_as).grid(row=2, column=0, padx=6, pady=4, sticky="ew")
+        ttk.Button(file_box, text="打开JSON", command=self.open_macro_file).grid(row=2, column=1, padx=6, pady=4, sticky="ew")
+        ttk.Button(file_box, text="校验", command=self.validate_macro).grid(row=3, column=0, padx=6, pady=(4, 8), sticky="ew")
+        ttk.Button(file_box, text="说明", command=self.open_docs).grid(row=3, column=1, padx=6, pady=(4, 8), sticky="ew")
 
         log_box = ttk.LabelFrame(outer, text="状态日志")
         log_box.grid(row=3, column=0, sticky="ew", pady=(12, 0))
@@ -343,6 +424,8 @@ class MacroLauncher:
         style.configure("Main.TButton", padding=(10, 8), font=("Microsoft YaHei UI", 10))
         style.configure("Record.TButton", padding=(10, 8), font=("Microsoft YaHei UI", 10, "bold"))
         style.configure("Play.TButton", padding=(10, 8), font=("Microsoft YaHei UI", 10, "bold"))
+        style.configure("Floating.TFrame", background="#f5f5f2")
+        style.configure("Floating.TLabel", background="#f5f5f2", font=("Microsoft YaHei UI", 10, "bold"))
 
     def add_setting_row(self, parent, row: int, label: str, variable) -> None:
         ttk.Label(parent, text=label).grid(row=row, column=0, padx=6, pady=4, sticky="w")
@@ -482,16 +565,30 @@ class MacroLauncher:
         if self.worker and self.worker.is_alive():
             messagebox.showwarning(APP_TITLE, "播放或预演正在执行，请稍后。")
             return
+        if self.recorder.running:
+            self.write_log("正在录制")
+            return
+        self.key_capture.stop()
         try:
+            self.stop_window = RecordingStopWindow(self.root, self.stop_recording)
             self.recorder.start()
         except Exception as exc:
+            self.close_stop_window()
             messagebox.showerror(APP_TITLE, str(exc))
             return
         self.set_status("录制中")
-        self.write_log("开始录制。到目标软件里操作，完成后点停止录制。")
+        self.write_log("开始录制。用左上角小窗停止录制。")
+        self.root.withdraw()
 
     def stop_recording(self) -> None:
+        was_running = self.recorder.running
         actions = self.recorder.stop()
+        self.close_stop_window()
+        self.root.deiconify()
+        self.root.lift()
+        if not was_running:
+            self.set_status("就绪")
+            return
         if not actions:
             self.write_log("没有录到动作")
             self.set_status("就绪")
@@ -512,20 +609,29 @@ class MacroLauncher:
             self.write_log("正在等待按键")
             return
         self.write_log("请直接按下要录入的键")
-        self.key_capture.start()
+        self.key_capture.start_key()
 
     def on_key_captured(self, key: str) -> None:
         self.root.after(0, lambda: self.append_action({"type": "press", "key": key}))
+
+    def on_hotkey_captured(self, keys: list[str]) -> None:
+        def append() -> None:
+            if len(keys) == 1:
+                self.append_action({"type": "press", "key": keys[0]})
+            else:
+                self.append_action({"type": "hotkey", "keys": keys})
+
+        self.root.after(0, append)
 
     def on_key_capture_error(self, message: str) -> None:
         self.root.after(0, lambda: messagebox.showerror(APP_TITLE, message))
 
     def add_hotkey(self) -> None:
-        value = simpledialog.askstring(APP_TITLE, "输入组合键，用 + 分隔，例如 ctrl+s：", parent=self.root)
-        if value:
-            keys = [item.strip() for item in value.split("+") if item.strip()]
-            if keys:
-                self.append_action({"type": "hotkey", "keys": keys})
+        if self.key_capture.running:
+            self.write_log("正在等待按键")
+            return
+        self.write_log("请按住组合键，全部松开后自动录入")
+        self.key_capture.start_hotkey()
 
     def add_text(self) -> None:
         value = simpledialog.askstring(APP_TITLE, "输入要写入的文本：", parent=self.root)
@@ -629,15 +735,25 @@ class MacroLauncher:
         self.status.set(text)
 
     def is_point_inside_launcher(self, x: int, y: int) -> bool:
+        if self.stop_window is not None and self.stop_window.contains(x, y):
+            return True
+        if not self.root.winfo_viewable():
+            return False
         left = self.root.winfo_rootx()
         top = self.root.winfo_rooty()
         right = left + self.root.winfo_width()
         bottom = top + self.root.winfo_height()
         return left <= x <= right and top <= y <= bottom
 
+    def close_stop_window(self) -> None:
+        if self.stop_window is not None:
+            self.stop_window.close()
+            self.stop_window = None
+
     def on_close(self) -> None:
         self.recorder.stop()
         self.key_capture.stop()
+        self.close_stop_window()
         self.root.destroy()
 
 

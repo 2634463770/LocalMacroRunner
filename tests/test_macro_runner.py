@@ -32,6 +32,10 @@ class MacroRunnerTests(unittest.TestCase):
         with self.assertRaises(macro_runner.MacroError):
             macro_runner.validate_macro(data)
 
+    def test_modifier_keys_are_normalized_for_playback(self):
+        key = type("Key", (), {"char": None, "name": "ctrl_l"})()
+        self.assertEqual(macro_runner.key_to_name(key), "ctrl")
+
     def test_dry_run_does_not_need_desktop_dependencies(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "play", str(ROOT / "macros" / "example_macro.json"), "--dry-run"],

@@ -20,6 +20,18 @@ from typing import Any, Iterable
 
 SUPPORTED_ACTIONS = {"move", "click", "press", "hotkey", "write", "wait"}
 SUPPORTED_BUTTONS = {"left", "right", "middle"}
+KEY_ALIASES = {
+    "ctrl_l": "ctrl",
+    "ctrl_r": "ctrl",
+    "shift_l": "shift",
+    "shift_r": "shift",
+    "alt_l": "alt",
+    "alt_r": "alt",
+    "alt_gr": "alt",
+    "cmd": "win",
+    "cmd_l": "win",
+    "cmd_r": "win",
+}
 DEFAULT_MACRO = {
     "version": 1,
     "description": "Authorized local desktop macro. Edit actions before running.",
@@ -194,9 +206,11 @@ def key_to_name(key: Any) -> str:
         return str(name).lower()
     name = getattr(key, "name", None)
     if name:
-        return str(name).lower()
+        value = str(name).lower()
+        return KEY_ALIASES.get(value, value)
     raw = str(key)
-    return raw.removeprefix("Key.").lower()
+    value = raw.removeprefix("Key.").lower()
+    return KEY_ALIASES.get(value, value)
 
 
 def execute_action(action: dict[str, Any], pyautogui: Any, *, dry_run: bool) -> None:
