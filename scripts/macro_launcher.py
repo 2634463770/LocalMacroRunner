@@ -247,18 +247,19 @@ class RecordingStopWindow:
     def __init__(self, root: Tk, on_stop) -> None:
         self.window = Toplevel(root)
         self.window.title("录制中")
-        self.window.geometry("178x76+0+0")
+        self.window.geometry("220x112+0+0")
         self.window.resizable(False, False)
         self.window.attributes("-topmost", True)
+        self.window.overrideredirect(True)
         self.window.protocol("WM_DELETE_WINDOW", on_stop)
         self.drag_x = 0
         self.drag_y = 0
 
-        frame = ttk.Frame(self.window, padding=8, style="Floating.TFrame")
+        frame = ttk.Frame(self.window, padding=10, style="Floating.TFrame")
         frame.pack(fill="both", expand=True)
         label = ttk.Label(frame, text="正在录制", anchor="center", style="Floating.TLabel")
         label.pack(fill="x", pady=(0, 6))
-        ttk.Button(frame, text="停止录制", command=on_stop, style="Record.TButton").pack(fill="x")
+        ttk.Button(frame, text="停止录制", command=on_stop, style="Stop.TButton").pack(fill="x", ipady=8)
 
         for widget in (self.window, frame, label):
             widget.bind("<ButtonPress-1>", self.begin_drag)
@@ -425,7 +426,8 @@ class MacroLauncher:
         style.configure("Record.TButton", padding=(10, 8), font=("Microsoft YaHei UI", 10, "bold"))
         style.configure("Play.TButton", padding=(10, 8), font=("Microsoft YaHei UI", 10, "bold"))
         style.configure("Floating.TFrame", background="#f5f5f2")
-        style.configure("Floating.TLabel", background="#f5f5f2", font=("Microsoft YaHei UI", 10, "bold"))
+        style.configure("Floating.TLabel", background="#f5f5f2", font=("Microsoft YaHei UI", 12, "bold"))
+        style.configure("Stop.TButton", padding=(10, 10), font=("Microsoft YaHei UI", 12, "bold"))
 
     def add_setting_row(self, parent, row: int, label: str, variable) -> None:
         ttk.Label(parent, text=label).grid(row=row, column=0, padx=6, pady=4, sticky="w")
